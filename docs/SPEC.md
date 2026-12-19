@@ -38,7 +38,7 @@ A single-page web app: the user pastes (or loads from a file) a meeting transcri
 
 | ID | Requirement |
 |----|-------------|
-| NFR-1 | The LLM is a model from OpenAI, Anthropic or DeepSeek (via OpenRouter). Default: a free DeepSeek model; switchable via environment variable. |
+| NFR-1 | The LLM is called via OpenRouter. Default: a free model (`nvidia/nemotron-3-ultra-550b-a55b:free`); switchable via `OPENROUTER_MODEL`. |
 | NFR-2 | Requests are rate-limited per client IP (default 10 requests / 60 s). |
 | NFR-3 | CORS allows only the configured frontend origin(s). |
 | NFR-4 | The original transcript text is never persisted. Only a hash and the generated result are stored. |

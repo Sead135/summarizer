@@ -1,5 +1,5 @@
 ---
-name: Meeting Summarizer
+name: Итоги встречи
 description: Quiet transcript composer for pasting a meeting recap and copying the result.
 colors:
   canvas: "#f7f7f8"
@@ -103,7 +103,7 @@ components:
     width: "28rem"
 ---
 
-# Design System: Meeting Summarizer
+# Design System: Итоги встречи
 
 ## Overview
 

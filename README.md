@@ -1,4 +1,4 @@
-# Саммаризатор встреч
+# Итоги встречи
 
 Одностраничное приложение: вставьте расшифровку созвона или загрузите файл, получите краткое содержание и список задач.
 
@@ -27,34 +27,34 @@
 
 ## Публичные URL
 
-Проекты Vercel локально привязаны как `summarize-web` и `summarize-api` (команда `sead135s-projects`).
+Проекты Vercel: `summarize-web` и `summarize-api` (команда `sead135s-projects`).
 
-**Production-деплой ещё не выполнен:** переменные окружения на Vercel не заданы, публичные URL приложения пока не рабочие. После настройки env и деплоя ожидаемые адреса:
+- Фронтенд: https://summarize-web-mu.vercel.app
+- Бэкенд: https://summarize-api.vercel.app
+- Health: https://summarize-api.vercel.app/api/health
 
-- Фронтенд: `https://summarize-web.vercel.app` (подтвердить после первого деплоя)
-- Бэкенд: `https://summarize-api.vercel.app` (подтвердить после первого деплоя)
-- Health: `{backend}/api/health`
+`summarize-web.vercel.app` занят другим проектом, поэтому production-алиас фронтенда — `summarize-web-mu.vercel.app`.
 
 ### Порядок деплоя
 
 ```bash
 # 1) Переменные бэкенда (Production + Preview) в dashboard Vercel или через CLI:
-#    DATABASE_URL, OPENROUTER_API_KEY, OPENROUTER_MODEL=deepseek/deepseek-chat,
+#    DATABASE_URL, OPENROUTER_API_KEY, OPENROUTER_MODEL=nvidia/nemotron-3-ultra-550b-a55b:free,
 #    LLM_TIMEOUT_MS=45000, RATE_LIMIT_MAX=10, RATE_LIMIT_WINDOW_SEC=60,
-#    ALLOWED_ORIGINS=<production URL фронтенда>,http://localhost:5173,http://127.0.0.1:5173
+#    ALLOWED_ORIGINS=https://summarize-web-mu.vercel.app
 
 cd backend
 vercel --prod --yes
 
-# 2) Переменная фронтенда: VITE_API_URL=<production URL бэкенда>
+# 2) Переменная фронтенда: VITE_API_URL=https://summarize-api.vercel.app
 cd ../frontend
-vercel env add VITE_API_URL production   # вставить URL бэкенда
+vercel env add VITE_API_URL production
 vercel --prod --yes
 
-# 3) Если URL фронтенда отличается от ожидаемого, обновить ALLOWED_ORIGINS бэкенда и передеплоить API
+# 3) Если URL фронтенда изменится, обновить ALLOWED_ORIGINS бэкенда и передеплоить API
 ```
 
-Root Directory для проектов: `backend/` и `frontend/`.
+При CLI-деплое запускайте команды из `backend/` и `frontend/`. Для Git-деплоя задайте Root Directory `backend/` и `frontend/`.
 
 ## Стек
 
@@ -63,7 +63,7 @@ Root Directory для проектов: `backend/` и `frontend/`.
 | Фронтенд | Vite, React 19, TypeScript, TanStack Query, Tailwind CSS v4, PWA |
 | Бэкенд | NestJS (Vercel Function), Zod, Drizzle ORM |
 | База | Neon Postgres (кэш и rate limit) |
-| LLM | OpenRouter → DeepSeek (`deepseek/deepseek-chat` по умолчанию) |
+| LLM | OpenRouter → Nemotron free (`nvidia/nemotron-3-ultra-550b-a55b:free` по умолчанию) |
 
 ## Структура репозитория
 
@@ -117,7 +117,7 @@ npm run dev
 |-----|-------------|--------------|----------|
 | `DATABASE_URL` | да | — | Строка подключения Neon |
 | `OPENROUTER_API_KEY` | да | — | Ключ OpenRouter |
-| `OPENROUTER_MODEL` | нет | `deepseek/deepseek-chat` | Slug модели OpenRouter |
+| `OPENROUTER_MODEL` | нет | `nvidia/nemotron-3-ultra-550b-a55b:free` | Slug модели OpenRouter |
 | `LLM_TIMEOUT_MS` | нет | `45000` | Общий дедлайн вызова LLM |
 | `ALLOWED_ORIGINS` | да | — | Origin фронтенда через запятую |
 | `RATE_LIMIT_MAX` | нет | `10` | Запросов за окно с одного IP |
@@ -179,7 +179,7 @@ cd frontend && npm test && npm run lint && npm run format:check && npm run build
 
 ## Ограничения
 
-- Бесплатные slug DeepSeek с суффиксом `:free` на момент реализации были недоступны. По умолчанию используется платная `deepseek/deepseek-chat`, на аккаунте OpenRouter нужны кредиты.
+- По умолчанию используется бесплатная `nvidia/nemotron-3-ultra-550b-a55b:free`. У free-моделей OpenRouter есть лимиты (около 20 запросов в минуту и 50 в сутки) и возможны временные 429 от провайдера. Платную модель можно включить через `OPENROUTER_MODEL`, например `deepseek/deepseek-chat`.
 - Провайдер может логировать промпты. Чувствительные расшифровки лучше не отправлять.
 - CORS закрывает чужие сайты в браузере. `curl` и скрипты всё ещё могут вызвать API, их ограничивает rate limit.
 - Rate limit при ошибке базы работает fail-open.

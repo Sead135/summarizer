@@ -8,7 +8,7 @@ describe('parseEnv', () => {
       ALLOWED_ORIGINS: 'http://localhost:5173,http://127.0.0.1:5173',
     });
 
-    expect(env.OPENROUTER_MODEL).toBe('deepseek/deepseek-chat');
+    expect(env.OPENROUTER_MODEL).toBe('nvidia/nemotron-3-ultra-550b-a55b:free');
     expect(env.LLM_TIMEOUT_MS).toBe(45000);
     expect(env.RATE_LIMIT_MAX).toBe(10);
     expect(env.RATE_LIMIT_WINDOW_SEC).toBe(60);

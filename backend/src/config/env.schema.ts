@@ -4,7 +4,10 @@ import { z } from 'zod';
 export const envSchema = z.object({
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
   OPENROUTER_API_KEY: z.string().min(1, 'OPENROUTER_API_KEY is required'),
-  OPENROUTER_MODEL: z.string().min(1).default('deepseek/deepseek-chat'),
+  OPENROUTER_MODEL: z
+    .string()
+    .min(1)
+    .default('nvidia/nemotron-3-ultra-550b-a55b:free'),
   LLM_TIMEOUT_MS: z.coerce.number().int().positive().default(45000),
   ALLOWED_ORIGINS: z.string().min(1, 'ALLOWED_ORIGINS is required'),
   RATE_LIMIT_MAX: z.coerce.number().int().positive().default(10),

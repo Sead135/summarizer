@@ -67,3 +67,9 @@ Each entry: context, decision, consequences. Newest at the bottom.
 - **Context:** Need Postgres for cache and rate limits.
 - **Decision:** Created Neon project `summarize` (`nameless-sunset-64420840`) in `aws-eu-central-1`, Postgres 17, branch `main`, database `neondb`. Connection string lives only in local `.env` files.
 - **Consequences:** Local and (later) Vercel environments share the same DB until a separate branch is needed.
+
+## D-12. Temporary free default model
+
+- **Context:** The previous default `deepseek/deepseek-chat` works but is paid. The author asked to run on a free OpenRouter model for now and switch back to a paid slug later via env. `z-ai/glm-5.3:free` was requested as an example, but at switch time it returned upstream 429 from the only provider. DeepSeek / OpenAI / Anthropic had no `:free` slugs.
+- **Decision:** Default `OPENROUTER_MODEL` is `nvidia/nemotron-3-ultra-550b-a55b:free`. The model stays configurable through env without code changes. NFR-1 no longer restricts the provider list to OpenAI, Anthropic or DeepSeek.
+- **Consequences:** Local default does not spend credits. Free models can 429 and have daily caps (typically 50 requests/day until the OpenRouter account has bought credits). Switch to a paid model by setting `OPENROUTER_MODEL`, for example `deepseek/deepseek-chat` or `z-ai/glm-5.3:free` when that free endpoint recovers.

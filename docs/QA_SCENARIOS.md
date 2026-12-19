@@ -81,7 +81,7 @@ Every functional requirement (FR), non-functional requirement (NFR), and SPEC ac
 
 | ID | Requirement (summary) | Scenario IDs |
 |----|----------------------|--------------|
-| NFR-1 | OpenRouter; OpenAI/Anthropic/DeepSeek; env model | QA-S-051 |
+| NFR-1 | OpenRouter; env-selectable model, free default | QA-S-051 |
 | NFR-2 | Rate limit per IP (default 10 / 60 s) | QA-S-042, QA-S-043, QA-S-059 |
 | NFR-3 | CORS allowlist | QA-S-044, QA-S-045 |
 | NFR-4 | Transcript not stored; hash + result only | QA-S-052 |
@@ -570,7 +570,7 @@ Base: `POST {VITE_API_URL}/api/summarize`, `Content-Type: application/json`.
 | | |
 |--|--|
 | **Preconditions** | Access to deployment env read-only |
-| **Steps** | 1. Confirm `OPENROUTER_API_KEY` set. 2. Confirm `OPENROUTER_MODEL` is OpenAI, Anthropic, or DeepSeek slug via OpenRouter. 3. Optional: change model env and observe new non-cached results. |
+| **Steps** | 1. Confirm `OPENROUTER_API_KEY` set. 2. Confirm `OPENROUTER_MODEL` is set (default `nvidia/nemotron-3-ultra-550b-a55b:free`). 3. Optional: change model env and observe new non-cached results. |
 | **Expected** | Summaries produced via OpenRouter; model switch changes output cache key per ARCHITECTURE. |
 
 ### QA-S-052 — Transcript not persisted (NFR-4)

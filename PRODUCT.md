@@ -37,7 +37,7 @@ User request (2026-12-19): simple ChatGPT-like UI. After analysis starts, hide t
 
 ## Brand Commitments
 
-Existing name in the current UI: «Саммаризатор встреч». No logo asset on hand.
+Product name in the UI: «Итоги встречи». No logo asset on hand.
 
 ## Evidence on Hand
 

@@ -15,7 +15,7 @@ Backend (NestJS as Vercel Function)
         └─ SummarizeService
               ├─ normalize text + sha256 cache key
               ├─ cache lookup / store ──► Neon: summaries
-              └─ LlmService ──────────► OpenRouter (DeepSeek, free tier by default)
+              └─ LlmService ──────────► OpenRouter (free Nemotron by default)
                     └─ Zod validation of the model response
 ```
 
@@ -85,7 +85,7 @@ Applied before hashing and before sending to the LLM:
 ### LLM call
 
 - Endpoint: `POST https://openrouter.ai/api/v1/chat/completions`.
-- Model: `OPENROUTER_MODEL` (default: a free DeepSeek model, exact slug verified at implementation time).
+- Model: `OPENROUTER_MODEL` (default: `nvidia/nemotron-3-ultra-550b-a55b:free`).
 - `temperature: 0.2`.
 - `response_format: { type: "json_schema", ... }`. If the provider rejects it, fall back to `{ type: "json_object" }` with the schema described in the prompt.
 - The model output is parsed and validated with `SummaryResultSchema` (Zod). On invalid output, retry once; on second failure → `LLM_ERROR`.
@@ -157,7 +157,7 @@ Schema is defined in Drizzle; changes only through drizzle-kit migrations.
 |------|----------|---------|-------------|
 | `DATABASE_URL` | yes | — | Neon connection string |
 | `OPENROUTER_API_KEY` | yes | — | OpenRouter API key |
-| `OPENROUTER_MODEL` | no | free DeepSeek slug | Model slug |
+| `OPENROUTER_MODEL` | no | `nvidia/nemotron-3-ultra-550b-a55b:free` | Model slug |
 | `LLM_TIMEOUT_MS` | no | `45000` | Overall LLM deadline |
 | `ALLOWED_ORIGINS` | yes | — | Comma-separated frontend origins |
 | `RATE_LIMIT_MAX` | no | `10` | Requests per window |

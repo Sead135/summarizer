@@ -20,6 +20,7 @@ Deploy with **Root Directory** = `backend/`.
 
 - `vercel.json` rewrites every path to `api/index.ts` (serverless function, `maxDuration` 60s).
 - `buildCommand` runs `nest build`; the handler imports the compiled app from `dist/nest-app.js` and caches the Express instance between invocations.
+- `outputDirectory` is `public/` (empty on purpose): the API has no static assets, and Vercel still requires an output directory after a custom build.
 
 ## Scripts
 

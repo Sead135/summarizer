@@ -123,7 +123,7 @@ export function SummarizePage() {
                 : 'text-xl leading-tight',
             ].join(' ')}
           >
-            Саммаризатор встреч
+            Итоги встречи
           </h1>
         </header>
 
