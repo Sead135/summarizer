@@ -45,6 +45,7 @@ export function toContractError(exception: unknown): {
 
 const HTTP_STATUS_TO_CODE: Record<number, ErrorCode> = {
   400: ErrorCode.VALIDATION_ERROR,
+  404: ErrorCode.JOB_NOT_FOUND,
   413: ErrorCode.PAYLOAD_TOO_LARGE,
   429: ErrorCode.RATE_LIMITED,
   502: ErrorCode.LLM_ERROR,

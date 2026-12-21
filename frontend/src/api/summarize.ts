@@ -18,12 +18,19 @@ export type ApiErrorCode =
   | 'LLM_UNAVAILABLE'
   | 'LLM_TIMEOUT'
   | 'INTERNAL_ERROR'
+  | 'JOB_NOT_FOUND'
 
 /** Shown when the network fails or the response is not in the API contract shape. */
 export const FALLBACK_ERROR_MESSAGE =
   'Не удалось связаться с сервером. Проверьте подключение и попробуйте ещё раз.'
 
 export const CLIENT_ERROR_CODE = 'CLIENT_ERROR' as const
+
+const POLL_INTERVAL_MS = 1500
+const POLL_DEADLINE_MS = 120_000
+
+const CLIENT_POLL_TIMEOUT_MESSAGE =
+  'Обработка заняла слишком много времени. Попробуйте ещё раз.'
 
 export class ApiError extends Error {
   readonly code: string
@@ -33,6 +40,20 @@ export class ApiError extends Error {
     this.name = 'ApiError'
     this.code = code
   }
+}
+
+type SummarizeAccepted = {
+  jobId: string
+  status: 'queued'
+}
+
+type JobPending = {
+  status: 'queued' | 'running'
+}
+
+type JobFailed = {
+  status: 'failed'
+  error: { code: string; message: string }
 }
 
 function getApiBaseUrl(): string {
@@ -89,6 +110,48 @@ function parseSummarizeResponse(data: unknown): SummarizeResponse | null {
   }
 }
 
+function parseSummarizeAccepted(data: unknown): SummarizeAccepted | null {
+  if (typeof data !== 'object' || data === null) {
+    return null
+  }
+  const body = data as Record<string, unknown>
+  if (typeof body.jobId !== 'string' || body.status !== 'queued') {
+    return null
+  }
+  return { jobId: body.jobId, status: 'queued' }
+}
+
+function parseJobStatus(
+  data: unknown,
+): JobPending | (SummarizeResponse & { status: 'done' }) | JobFailed | null {
+  if (typeof data !== 'object' || data === null) {
+    return null
+  }
+  const body = data as Record<string, unknown>
+  if (body.status === 'queued' || body.status === 'running') {
+    return { status: body.status }
+  }
+  if (body.status === 'failed') {
+    const error = body.error
+    if (typeof error !== 'object' || error === null) {
+      return null
+    }
+    const record = error as Record<string, unknown>
+    if (typeof record.code !== 'string' || typeof record.message !== 'string') {
+      return null
+    }
+    return {
+      status: 'failed',
+      error: { code: record.code, message: record.message },
+    }
+  }
+  if (body.status === 'done') {
+    const result = parseSummarizeResponse(data)
+    return result ? { ...result, status: 'done' } : null
+  }
+  return null
+}
+
 async function readResponseJson(response: Response): Promise<unknown> {
   const text = await response.text()
   if (text.trim() === '') {
@@ -101,16 +164,22 @@ async function readResponseJson(response: Response): Promise<unknown> {
   }
 }
 
-export async function summarize(text: string): Promise<SummarizeResponse> {
-  const baseUrl = getApiBaseUrl()
-  let response: Response
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms)
+  })
+}
 
+async function fetchJson(
+  url: string,
+  init?: RequestInit,
+): Promise<{
+  response: Response
+  data: unknown
+}> {
+  let response: Response
   try {
-    response = await fetch(`${baseUrl}/api/summarize`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text }),
-    })
+    response = init ? await fetch(url, init) : await fetch(url)
   } catch {
     throw new ApiError(CLIENT_ERROR_CODE, FALLBACK_ERROR_MESSAGE)
   }
@@ -119,6 +188,64 @@ export async function summarize(text: string): Promise<SummarizeResponse> {
 
   if (data === undefined) {
     throw new ApiError(CLIENT_ERROR_CODE, FALLBACK_ERROR_MESSAGE)
+  }
+
+  return { response, data }
+}
+
+async function pollJobUntilDone(
+  baseUrl: string,
+  jobId: string,
+  startedAt: number,
+): Promise<SummarizeResponse> {
+  const jobUrl = `${baseUrl}/api/summarize/jobs/${jobId}`
+
+  while (Date.now() - startedAt < POLL_DEADLINE_MS) {
+    const { response, data } = await fetchJson(jobUrl)
+
+    if (!response.ok) {
+      const contractError = parseContractError(data)
+      if (contractError) {
+        throw contractError
+      }
+      throw new ApiError(CLIENT_ERROR_CODE, FALLBACK_ERROR_MESSAGE)
+    }
+
+    const status = parseJobStatus(data)
+    if (!status) {
+      throw new ApiError(CLIENT_ERROR_CODE, FALLBACK_ERROR_MESSAGE)
+    }
+
+    if (status.status === 'failed') {
+      throw new ApiError(status.error.code, status.error.message)
+    }
+
+    if (status.status === 'done') {
+      const { summary, tasks, cached } = status
+      return { summary, tasks, cached }
+    }
+
+    await sleep(POLL_INTERVAL_MS)
+  }
+
+  throw new ApiError('LLM_TIMEOUT', CLIENT_POLL_TIMEOUT_MESSAGE)
+}
+
+export async function summarize(text: string): Promise<SummarizeResponse> {
+  const baseUrl = getApiBaseUrl()
+  const startedAt = Date.now()
+  const { response, data } = await fetchJson(`${baseUrl}/api/summarize`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text }),
+  })
+
+  if (response.status === 202) {
+    const accepted = parseSummarizeAccepted(data)
+    if (!accepted) {
+      throw new ApiError(CLIENT_ERROR_CODE, FALLBACK_ERROR_MESSAGE)
+    }
+    return pollJobUntilDone(baseUrl, accepted.jobId, startedAt)
   }
 
   if (!response.ok) {

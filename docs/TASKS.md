@@ -53,6 +53,11 @@ ORC-1 ─┬─ BE-1 ─┬─ BE-2 ─┬─ BE-4 ─┬─ BE-6 ─┐
 - Scope: `RateLimitService` (atomic upsert, opportunistic cleanup), `RateLimitGuard` on `POST /api/summarize`, IP from `x-forwarded-for`, `Retry-After` header, fail-open on DB errors, env `RATE_LIMIT_MAX` / `RATE_LIMIT_WINDOW_SEC`.
 - Acceptance: unit tests for under/over limit, header value, fail-open.
 
+### BE-7. Async summarize jobs — `done`
+- Depends on: BE-6.
+- Scope: Neon `summarize_jobs` table + migration, `POST /api/summarize` cache-hit `200` / miss `202 { jobId }`, in-process worker (`waitUntil` on Vercel), `GET /api/summarize/jobs/:jobId`, reuse in-flight job for the same cache key, stale job → `LLM_TIMEOUT`, transcript never persisted, GET not rate-limited, `maxDuration` 120, `LLM_TIMEOUT_MS` default 90000, unit + e2e tests.
+- Acceptance: contract responses and error shapes; `npm test`, `npm run test:e2e`, lint and build pass; migration applies.
+
 ### BE-6. CORS and e2e tests — `done`
 - Depends on: BE-4, BE-5.
 - Scope: CORS from `ALLOWED_ORIGINS`; supertest e2e with mocked LLM and DB: 200, 400 (empty, whitespace, too long, wrong type, malformed JSON), 413, 429, error format for 5xx, CORS preflight allowed/denied origin.
@@ -77,6 +82,11 @@ ORC-1 ─┬─ BE-1 ─┬─ BE-2 ─┬─ BE-4 ─┬─ BE-6 ─┐
 - Scope: `useSummarize` (useMutation), `ResultSkeleton` + disabled button while pending, `SummaryResult` (summary section, tasks list with optional assignee/deadline, explicit "no tasks" state), `ErrorState` with message and Retry (re-sends current text; text preserved).
 - Acceptance: tests with mocked fetch — loading visible; two sections rendered; assignee/deadline hidden when `null`; empty tasks message; error shows API message; Retry re-sends; text unchanged after error.
 
+### FE-5. Poll summarize jobs — `done`
+- Depends on: ORC-1 contract for D-13; can start against mocked API while BE-7 lands.
+- Scope: handle `POST` `200` result and `202` job; poll `GET /api/summarize/jobs/:jobId` ~1.5 s; keep skeleton, error + Retry, preserved text; update API client and UI tests.
+- Acceptance: cache hit still renders immediately; queued job stays on the loading state until `done`; `failed` shows contract message; `npm test`, lint and build pass.
+
 ### FE-4. Design, responsiveness, accessibility — `done`
 - Depends on: FE-2, FE-3.
 - Scope: polished visual design (typography, spacing, color, empty/initial state, transitions), mobile and desktop layouts, keyboard navigation, focus states, `aria-live` for result/error, Russian UI copy.
@@ -100,6 +110,11 @@ ORC-1 ─┬─ BE-1 ─┬─ BE-2 ─┬─ BE-4 ─┬─ BE-6 ─┐
 - Depends on: QA-1, FE-4.
 - Scope: run frontend tests; browser check of all states against a local backend.
 - Acceptance: defect report per `qa.mdc`.
+
+### QA-5. Queue contract scenarios — `done`
+- Depends on: D-13 contract.
+- Scope: update `docs/QA_SCENARIOS.md` for `202` + polling, GET job statuses, LLM errors on the job endpoint, stale timeout, polling not rate-limited. After BE-7/FE-5: run automated tests and local API/UI checks.
+- Acceptance: scenarios cover the new contract; test run reported.
 
 ### QA-4. Production regression — `todo`
 - Depends on: DEP-1.

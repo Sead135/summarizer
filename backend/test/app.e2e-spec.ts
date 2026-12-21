@@ -2,10 +2,23 @@ import request from 'supertest';
 import { AppError } from '../src/common/errors/app-error';
 import { ErrorCode } from '../src/common/errors/error-codes';
 import { DEFAULT_ERROR_MESSAGES } from '../src/common/errors/error-codes';
-import { createE2eApp, type E2eApp, defaultLlmResult } from './helpers/e2e-app';
+import {
+  createE2eApp,
+  defaultLlmResult,
+  pollUntilDone,
+  type E2eApp,
+} from './helpers/e2e-app';
+import { MemorySummarizeRepository } from './helpers/memory-summarize.repository';
 
 const ALLOWED_ORIGIN = 'http://localhost:5173';
 const DENIED_ORIGIN = 'https://evil.example';
+
+type SummarizeAcceptedBody = { jobId: string; status: 'queued' };
+type ContractErrorBody = { error: { code: string; message: string } };
+
+function acceptedJobId(body: unknown): string {
+  return (body as SummarizeAcceptedBody).jobId;
+}
 
 describe('API (e2e)', () => {
   let e2e: E2eApp;
@@ -34,19 +47,58 @@ describe('API (e2e)', () => {
       e2e = await createE2eApp();
     });
 
-    it('returns 200 with contract shape on success', async () => {
+    it('returns 202 with jobId on cache miss', async () => {
       const response = await request(e2e.expressApp)
         .post('/api/summarize')
         .set('Origin', ALLOWED_ORIGIN)
         .send({ text: 'Договорились о релизе в пятницу.' })
-        .expect(200);
+        .expect(202);
 
-      expect(response.body).toEqual({
+      const accepted = response.body as SummarizeAcceptedBody;
+      expect(accepted.status).toBe('queued');
+      expect(accepted.jobId).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+      );
+    });
+
+    it('polls job until done with contract shape', async () => {
+      const post = await request(e2e.expressApp)
+        .post('/api/summarize')
+        .send({ text: 'Новый текст встречи для джобы.' })
+        .expect(202);
+
+      const jobId = acceptedJobId(post.body);
+      const done = await pollUntilDone(e2e.expressApp, jobId);
+
+      expect(done.status).toBe(200);
+      expect(done.body).toEqual({
+        status: 'done',
         summary: defaultLlmResult.summary,
         tasks: defaultLlmResult.tasks,
         cached: false,
       });
       expect(e2e.llmSummarize).toHaveBeenCalled();
+    });
+
+    it('returns 200 cached true on cache hit', async () => {
+      const text = 'Текст для проверки кеша.';
+      const first = await request(e2e.expressApp)
+        .post('/api/summarize')
+        .send({ text })
+        .expect(202);
+      await pollUntilDone(e2e.expressApp, acceptedJobId(first.body));
+
+      const second = await request(e2e.expressApp)
+        .post('/api/summarize')
+        .send({ text })
+        .expect(200);
+
+      expect(second.body).toEqual({
+        summary: defaultLlmResult.summary,
+        tasks: defaultLlmResult.tasks,
+        cached: true,
+      });
+      expect(e2e.llmSummarize).toHaveBeenCalledTimes(1);
     });
 
     it('returns VALIDATION_ERROR for empty text', async () => {
@@ -149,20 +201,28 @@ describe('API (e2e)', () => {
         },
       });
     });
+  });
 
-    it('returns contract error format for LLM 5xx (502)', async () => {
-      await e2e.nestApp.close();
+  describe('GET /api/summarize/jobs/:jobId', () => {
+    it('returns failed status when LLM errors', async () => {
       const failingLlm = jest
         .fn()
         .mockRejectedValue(new AppError(ErrorCode.LLM_ERROR, 502));
       e2e = await createE2eApp({ llmSummarize: failingLlm });
 
-      const response = await request(e2e.expressApp)
+      const post = await request(e2e.expressApp)
         .post('/api/summarize')
         .send({ text: 'Текст встречи' })
-        .expect(502);
+        .expect(202);
 
-      expect(response.body).toEqual({
+      const done = await pollUntilDone(
+        e2e.expressApp,
+        acceptedJobId(post.body),
+      );
+
+      expect(done.status).toBe(200);
+      expect(done.body).toEqual({
+        status: 'failed',
         error: {
           code: 'LLM_ERROR',
           message: DEFAULT_ERROR_MESSAGES.LLM_ERROR,
@@ -170,22 +230,58 @@ describe('API (e2e)', () => {
       });
     });
 
-    it('returns contract error format for unexpected 500', async () => {
-      await e2e.nestApp.close();
-      const failingLlm = jest
-        .fn()
-        .mockRejectedValue(new Error('unexpected blowup'));
-      e2e = await createE2eApp({ llmSummarize: failingLlm });
+    it('returns 404 JOB_NOT_FOUND for unknown job', async () => {
+      e2e = await createE2eApp();
 
       const response = await request(e2e.expressApp)
-        .post('/api/summarize')
-        .send({ text: 'Текст встречи' })
-        .expect(500);
+        .get('/api/summarize/jobs/00000000-0000-0000-0000-000000000000')
+        .expect(404);
 
       expect(response.body).toEqual({
         error: {
-          code: 'INTERNAL_ERROR',
-          message: DEFAULT_ERROR_MESSAGES.INTERNAL_ERROR,
+          code: 'JOB_NOT_FOUND',
+          message: DEFAULT_ERROR_MESSAGES.JOB_NOT_FOUND,
+        },
+      });
+    });
+
+    it('is not blocked by rate limit', async () => {
+      e2e = await createE2eApp({
+        rateLimitDecision: { allowed: false, retryAfterSec: 60 },
+      });
+
+      const response = await request(e2e.expressApp)
+        .get('/api/summarize/jobs/00000000-0000-0000-0000-000000000000')
+        .expect(404);
+
+      expect((response.body as ContractErrorBody).error.code).toBe(
+        'JOB_NOT_FOUND',
+      );
+    });
+
+    it('marks stale queued job as LLM_TIMEOUT', async () => {
+      const memory = new MemorySummarizeRepository();
+      const staleCreatedAt = new Date(Date.now() - 121_000);
+      memory.jobs.set('stale-job', {
+        id: 'stale-job',
+        cacheKey: 'k',
+        status: 'queued',
+        result: null,
+        errorCode: null,
+        createdAt: staleCreatedAt,
+        updatedAt: staleCreatedAt,
+      });
+      e2e = await createE2eApp({ memoryRepository: memory });
+
+      const response = await request(e2e.expressApp)
+        .get('/api/summarize/jobs/stale-job')
+        .expect(200);
+
+      expect(response.body).toEqual({
+        status: 'failed',
+        error: {
+          code: 'LLM_TIMEOUT',
+          message: DEFAULT_ERROR_MESSAGES.LLM_TIMEOUT,
         },
       });
     });

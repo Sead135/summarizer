@@ -6,15 +6,17 @@
 Browser
   └─ Frontend (Vite + React SPA, Vercel)
         │  POST {VITE_API_URL}/api/summarize   { text }
+        │  GET  {VITE_API_URL}/api/summarize/jobs/:jobId
         ▼
 Backend (NestJS as Vercel Function)
   ├─ CORS (allowlist)
-  ├─ RateLimitGuard ───────────────► Neon: rate_limits
+  ├─ RateLimitGuard ───────────────► Neon: rate_limits   (POST only)
   ├─ ZodValidationPipe (request body)
   └─ SummarizeController
         └─ SummarizeService
               ├─ normalize text + sha256 cache key
               ├─ cache lookup / store ──► Neon: summaries
+              ├─ job queue / status ───► Neon: summarize_jobs
               └─ LlmService ──────────► OpenRouter (free Nemotron by default)
                     └─ Zod validation of the model response
 ```
@@ -52,7 +54,7 @@ Frontend and backend are independent npm projects. There is no shared package: t
 |------|----------------|
 | `config` | Loads and validates environment variables with Zod at startup. Fails fast on invalid config. Injected as `APP_CONFIG`. |
 | `db` | Drizzle client (Neon HTTP driver), schema, migrations. |
-| `summarize` | Nest module for `POST /api/summarize`: controller, `SummarizeService`, `LlmService`, rate limit. |
+| `summarize` | Nest module for `POST /api/summarize` and `GET /api/summarize/jobs/:jobId`: controller, `SummarizeService`, job worker, `LlmService`, rate limit. |
 | `llm` | `LlmService`: OpenRouter client, system prompt, `PROMPT_VERSION`, response parsing and validation, error mapping. |
 | `rate-limit` | `RateLimitGuard` + `RateLimitService` backed by Postgres. |
 | `health` | `GET /api/health` controller registered on `AppModule`. |
@@ -66,10 +68,19 @@ Frontend and backend are independent npm projects. There is no shared package: t
 4. `SummarizeService`:
    1. `normalized = normalize(text)`.
    2. `cacheKey = sha256(normalized + "\n" + model + "\n" + PROMPT_VERSION)`.
-   3. Look up `summaries` by `cacheKey`. Hit → return `{ ...result, cached: true }`.
-   4. Miss → `LlmService.summarize(normalized)`.
-   5. Store result (`INSERT ... ON CONFLICT DO NOTHING`), return `{ ...result, cached: false }`.
-   6. If the DB is unavailable during lookup/store: log a warning and continue without cache.
+   3. Look up `summaries` by `cacheKey`. Hit → `200 { ...result, cached: true }`.
+   4. Miss → reuse an in-flight job with the same `cacheKey`, or insert `summarize_jobs` (`queued`). Return `202 { jobId, status: "queued" }`.
+   5. Start the worker without waiting for the LLM: on Vercel use `waitUntil`; locally run the promise in-process. The transcript stays in memory only and is never written to the DB.
+   6. Worker: mark `running` → `LlmService.summarize(normalized)` → store cache → mark `done` with result. On failure mark `failed` with an error code.
+   7. If the DB is unavailable during cache lookup: log a warning and continue as a miss. If job insert fails → `500 INTERNAL_ERROR`.
+
+### Request flow — `GET /api/summarize/jobs/:jobId`
+
+1. CORS check.
+2. Load the job. Unknown id → `404 JOB_NOT_FOUND`.
+3. `queued` / `running` → `{ status }`. If the job is older than the worker deadline, mark it `failed` with `LLM_TIMEOUT`.
+4. `done` → `{ status, summary, tasks, cached: false }`.
+5. `failed` → `{ status, error: { code, message } }`.
 
 ### Text normalization
 
@@ -123,7 +134,20 @@ CREATE TABLE rate_limits (
   expires_at timestamptz NOT NULL
 );
 CREATE INDEX rate_limits_expires_at_idx ON rate_limits (expires_at);
+
+CREATE TABLE summarize_jobs (
+  id          text PRIMARY KEY,             -- uuid
+  cache_key   text NOT NULL,
+  status      text NOT NULL,                -- queued | running | done | failed
+  result      jsonb,                        -- { summary, tasks[] } when done
+  error_code  text,                         -- when failed
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  updated_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX summarize_jobs_cache_key_status_idx ON summarize_jobs (cache_key, status);
 ```
+
+The transcript is not stored on the job.
 
 Schema is defined in Drizzle; changes only through drizzle-kit migrations.
 
@@ -136,7 +160,7 @@ Schema is defined in Drizzle; changes only through drizzle-kit migrations.
 - Expired rows are deleted opportunistically (~1% of requests).
 - Over the limit: `429` with `Retry-After` header (seconds until window end).
 - DB unavailable: request is allowed (fail-open) and a warning is logged.
-- Applies to `POST /api/summarize` only; cache hits count too.
+- Applies to `POST /api/summarize` only; cache hits count too. Job status polling is not rate-limited.
 
 ### Security
 
@@ -148,7 +172,7 @@ Schema is defined in Drizzle; changes only through drizzle-kit migrations.
 ### Deployment
 
 - Vercel project `backend` (root `backend/`), NestJS running as a Vercel Function. Use Vercel's NestJS support if it works for the project; otherwise a serverless entry that caches the initialized Nest app between invocations. Verified in BE-1.
-- Function `maxDuration`: 60 s. `LLM_TIMEOUT_MS` default: 45000.
+- Function `maxDuration`: 120 s. `LLM_TIMEOUT_MS` default: 90000.
 - Migrations are run manually (`npm run db:migrate`) against Neon before deploy.
 
 ### Environment variables (backend)
@@ -158,7 +182,7 @@ Schema is defined in Drizzle; changes only through drizzle-kit migrations.
 | `DATABASE_URL` | yes | — | Neon connection string |
 | `OPENROUTER_API_KEY` | yes | — | OpenRouter API key |
 | `OPENROUTER_MODEL` | no | `nvidia/nemotron-3-ultra-550b-a55b:free` | Model slug |
-| `LLM_TIMEOUT_MS` | no | `45000` | Overall LLM deadline |
+| `LLM_TIMEOUT_MS` | no | `90000` | Overall LLM deadline |
 | `ALLOWED_ORIGINS` | yes | — | Comma-separated frontend origins |
 | `RATE_LIMIT_MAX` | no | `10` | Requests per window |
 | `RATE_LIMIT_WINDOW_SEC` | no | `60` | Window length |
@@ -186,7 +210,7 @@ src/
 ### State
 
 - Text field value: local React state; never cleared on error.
-- Request state: `useMutation` (`isPending`, `error`, `data`). Retry calls `mutate` again with the current text.
+- Request state: `useMutation` (`isPending`, `error`, `data`). On `202`, poll `GET /api/summarize/jobs/:jobId` about every 1.5 s until `done` or `failed`. Retry calls `mutate` again with the current text.
 - No global state library, no router.
 
 ### Error messages

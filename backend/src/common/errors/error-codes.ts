@@ -7,6 +7,7 @@ export const ErrorCode = {
   LLM_UNAVAILABLE: 'LLM_UNAVAILABLE',
   LLM_TIMEOUT: 'LLM_TIMEOUT',
   INTERNAL_ERROR: 'INTERNAL_ERROR',
+  JOB_NOT_FOUND: 'JOB_NOT_FOUND',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
@@ -19,4 +20,5 @@ export const DEFAULT_ERROR_MESSAGES: Record<ErrorCode, string> = {
   LLM_UNAVAILABLE: 'Сервис обработки временно недоступен. Попробуйте позже.',
   LLM_TIMEOUT: 'Обработка заняла слишком много времени. Попробуйте ещё раз.',
   INTERNAL_ERROR: 'Что-то пошло не так. Попробуйте ещё раз.',
+  JOB_NOT_FOUND: 'Задача не найдена.',
 };

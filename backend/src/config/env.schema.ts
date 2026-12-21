@@ -8,7 +8,7 @@ export const envSchema = z.object({
     .string()
     .min(1)
     .default('nvidia/nemotron-3-ultra-550b-a55b:free'),
-  LLM_TIMEOUT_MS: z.coerce.number().int().positive().default(45000),
+  LLM_TIMEOUT_MS: z.coerce.number().int().positive().default(90000),
   ALLOWED_ORIGINS: z.string().min(1, 'ALLOWED_ORIGINS is required'),
   RATE_LIMIT_MAX: z.coerce.number().int().positive().default(10),
   RATE_LIMIT_WINDOW_SEC: z.coerce.number().int().positive().default(60),

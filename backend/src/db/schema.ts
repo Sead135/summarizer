@@ -28,3 +28,34 @@ export const rateLimits = pgTable(
     expiresAtIdx: index('rate_limits_expires_at_idx').on(table.expiresAt),
   }),
 );
+
+export const summarizeJobStatuses = [
+  'queued',
+  'running',
+  'done',
+  'failed',
+] as const;
+export type SummarizeJobStatus = (typeof summarizeJobStatuses)[number];
+
+export const summarizeJobs = pgTable(
+  'summarize_jobs',
+  {
+    id: text('id').primaryKey(),
+    cacheKey: text('cache_key').notNull(),
+    status: text('status').notNull().$type<SummarizeJobStatus>(),
+    result: jsonb('result').$type<Record<string, unknown> | null>(),
+    errorCode: text('error_code'),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => ({
+    cacheKeyStatusIdx: index('summarize_jobs_cache_key_status_idx').on(
+      table.cacheKey,
+      table.status,
+    ),
+  }),
+);

@@ -60,7 +60,7 @@ Each entry: context, decision, consequences. Newest at the bottom.
 
 - **Context:** The assignment suggests Vercel; Neon fits serverless.
 - **Decision:** Separate Vercel projects for `frontend/` and `backend/`. Frontend calls the backend directly via `VITE_API_URL`.
-- **Consequences:** CORS is required. Function `maxDuration` (60 s) bounds the LLM timeout (45 s).
+- **Consequences:** CORS is required. Function `maxDuration` (120 s) bounds the LLM timeout (90 s).
 
 ## D-10. Neon project for development
 
@@ -73,3 +73,9 @@ Each entry: context, decision, consequences. Newest at the bottom.
 - **Context:** The previous default `deepseek/deepseek-chat` works but is paid. The author asked to run on a free OpenRouter model for now and switch back to a paid slug later via env. `z-ai/glm-5.3:free` was requested as an example, but at switch time it returned upstream 429 from the only provider. DeepSeek / OpenAI / Anthropic had no `:free` slugs.
 - **Decision:** Default `OPENROUTER_MODEL` is `nvidia/nemotron-3-ultra-550b-a55b:free`. The model stays configurable through env without code changes. NFR-1 no longer restricts the provider list to OpenAI, Anthropic or DeepSeek.
 - **Consequences:** Local default does not spend credits. Free models can 429 and have daily caps (typically 50 requests/day until the OpenRouter account has bought credits). Switch to a paid model by setting `OPENROUTER_MODEL`, for example `deepseek/deepseek-chat` or `z-ai/glm-5.3:free` when that free endpoint recovers.
+
+## D-13. Async summarize jobs in Postgres
+
+- **Context:** Long transcripts can take ~50 s. Holding `POST /api/summarize` open caused `ERR_CONNECTION_RESET` on Vercel around 30 s. Kafka/Upstash would add infrastructure the MVP does not need.
+- **Decision:** Keep one public write endpoint. Cache hits still return `200` immediately. Cache misses insert a `summarize_jobs` row and return `202 { jobId }`. The client polls `GET /api/summarize/jobs/:jobId`. The worker runs in-process (`waitUntil` on Vercel). The transcript is not persisted. `maxDuration` is 120 s and `LLM_TIMEOUT_MS` default is 90000.
+- **Consequences:** The browser no longer holds a long generate request. Job state survives across polls in Neon. A crashed worker becomes `LLM_TIMEOUT` after the deadline. No extra broker. Polling is not rate-limited.

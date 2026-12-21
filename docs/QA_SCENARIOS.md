@@ -1,6 +1,8 @@
 # QA Test Scenarios — Meeting Summarizer
 
-Executable scenarios for manual, API-contract, and E2E verification. Source of truth: `docs/SPEC.md`, `docs/API_CONTRACT.md`, `docs/ARCHITECTURE.md`.
+Executable scenarios for manual, API-contract, and E2E verification. Source of truth: `docs/SPEC.md`, `docs/API_CONTRACT.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md` (D-13 async summarize jobs).
+
+**Async contract (D-13):** `POST /api/summarize` returns `200` on cache hit or `202 { jobId, status: "queued" }` on miss. The client polls `GET /api/summarize/jobs/:jobId` until `done` or `failed`. LLM failures surface on the job as `status: "failed"` (`200` on GET), not as `POST` `5xx`. Rate limiting applies to `POST` only.
 
 **Scenario ID format:** `QA-S-###`  
 **Defect IDs (when filing):** `DEF-###` — see `.cursor/agents/qa.mdc`.
@@ -68,24 +70,24 @@ Every functional requirement (FR), non-functional requirement (NFR), and SPEC ac
 | FR-3 | 50k limit, counter, over-limit UI | QA-S-004, QA-S-005, QA-S-006, QA-S-007, QA-S-036, QA-S-037, QA-S-038 |
 | FR-4 | File load .txt/.md/.vtt/.srt, VTT/SRT strip, replace field | QA-S-008, QA-S-009, QA-S-010, QA-S-011, QA-S-012, QA-S-060 |
 | FR-5 | Invalid file → message, field unchanged | QA-S-013, QA-S-014, QA-S-015, QA-S-016 |
-| FR-6 | Client → backend → LLM → structured result | QA-S-030, QA-S-020 |
-| FR-7 | Loading + disabled submit | QA-S-017 |
+| FR-6 | Cache hit → immediate result; miss → enqueue + poll until result or job error | QA-S-020, QA-S-030, QA-S-061, QA-S-062, QA-S-063, QA-S-069 |
+| FR-7 | Loading + disabled submit until poll completes | QA-S-017, QA-S-069 |
 | FR-8 | Summary + Tasks sections | QA-S-022, QA-S-020 |
 | FR-9 | Explicit no-tasks message | QA-S-021, QA-S-023 |
 | FR-10 | Assignee/deadline only if explicit per task | QA-S-020, QA-S-024, QA-S-025, QA-S-026 |
 | FR-11 | Result language = transcript language | QA-S-027 |
-| FR-12 | Errors: message + Retry, text preserved | QA-S-018, QA-S-019, QA-S-046, QA-S-047, QA-S-048, QA-S-049, QA-S-059 |
-| FR-13 | Cache for identical normalized transcript | QA-S-031, QA-S-032, QA-S-043 |
+| FR-12 | Errors: message + Retry, text preserved | QA-S-018, QA-S-019, QA-S-046, QA-S-047, QA-S-048, QA-S-049, QA-S-059, QA-S-064, QA-S-070 |
+| FR-13 | Cache for identical normalized transcript | QA-S-031, QA-S-032, QA-S-043, QA-S-068 |
 
 ### 2.2 Non-functional requirements
 
 | ID | Requirement (summary) | Scenario IDs |
 |----|----------------------|--------------|
 | NFR-1 | OpenRouter; env-selectable model, free default | QA-S-051 |
-| NFR-2 | Rate limit per IP (default 10 / 60 s) | QA-S-042, QA-S-043, QA-S-059 |
+| NFR-2 | Rate limit on `POST` only (default 10 / 60 s); polling not limited | QA-S-042, QA-S-043, QA-S-059, QA-S-067 |
 | NFR-3 | CORS allowlist | QA-S-044, QA-S-045 |
 | NFR-4 | Transcript not stored; hash + result only | QA-S-052 |
-| NFR-5 | No internal details in API errors | QA-S-049, QA-S-053 |
+| NFR-5 | No internal details in API errors | QA-S-049, QA-S-053, QA-S-064, QA-S-072 |
 | NFR-6 | Responsive, accessible, polished UI | QA-S-054, QA-S-055, QA-S-056, QA-S-057 |
 | NFR-7 | Public Vercel deployment | QA-S-058 |
 
@@ -96,7 +98,7 @@ Every functional requirement (FR), non-functional requirement (NFR), and SPEC ac
 | AC-1 | SPEC example: summary + 2 tasks, no task deadlines | QA-S-020 |
 | AC-2 | No tasks → summary + explicit no-tasks text | QA-S-021, QA-S-023 |
 | AC-3 | Empty / whitespace → hint, no network | QA-S-002, QA-S-003 |
-| AC-4 | Failure → readable message + Retry, text kept | QA-S-018, QA-S-019, QA-S-042, QA-S-046, QA-S-059 |
+| AC-4 | Failure → readable message + Retry, text kept | QA-S-018, QA-S-019, QA-S-042, QA-S-046, QA-S-047, QA-S-048, QA-S-059, QA-S-064, QA-S-070 |
 | AC-5 | Second identical submit → `cached: true` | QA-S-031 |
 | AC-6 | English transcript → English result | QA-S-027 |
 | AC-7 | Prompt injection does not break format/behavior | QA-S-028 |
@@ -104,15 +106,33 @@ Every functional requirement (FR), non-functional requirement (NFR), and SPEC ac
 
 ### 2.4 API error codes (contract)
 
+**`POST /api/summarize`**
+
 | HTTP | `code` | Scenario IDs |
 |------|--------|--------------|
 | 400 | `VALIDATION_ERROR` | QA-S-033, QA-S-034, QA-S-035, QA-S-038, QA-S-039 |
 | 413 | `PAYLOAD_TOO_LARGE` | QA-S-040 |
 | 429 | `RATE_LIMITED` | QA-S-042, QA-S-059 |
-| 502 | `LLM_ERROR` | QA-S-046 |
-| 503 | `LLM_UNAVAILABLE` | QA-S-047 |
-| 504 | `LLM_TIMEOUT` | QA-S-048 |
-| 500 | `INTERNAL_ERROR` | QA-S-049 |
+| 500 | `INTERNAL_ERROR` | QA-S-049, QA-S-071 |
+
+LLM/provider/timeout failures are **not** returned from `POST` on a cache miss (see job endpoint below).
+
+**`GET /api/summarize/jobs/:jobId`**
+
+| HTTP | `status` / `code` | Scenario IDs |
+|------|-------------------|--------------|
+| 200 | `queued` \| `running` | QA-S-062 |
+| 200 | `done` (+ result) | QA-S-063 |
+| 200 | `failed` + `error.code` | QA-S-046, QA-S-047, QA-S-048, QA-S-064, QA-S-066 |
+| 404 | `JOB_NOT_FOUND` | QA-S-065 |
+| 500 | `INTERNAL_ERROR` | QA-S-072 |
+
+| `error.code` when `status: "failed"` | Scenario IDs |
+|--------------------------------------|--------------|
+| `LLM_ERROR` | QA-S-046 |
+| `LLM_UNAVAILABLE` | QA-S-047 |
+| `LLM_TIMEOUT` | QA-S-048, QA-S-066 |
+| `INTERNAL_ERROR` | QA-S-072 |
 
 ---
 
@@ -258,17 +278,33 @@ Every functional requirement (FR), non-functional requirement (NFR), and SPEC ac
 
 | | |
 |--|--|
-| **Preconditions** | BE reachable; throttle network if needed |
-| **Steps** | 1. Submit `SPEC_EXAMPLE`. 2. Observe UI until response. |
-| **Expected** | Loading indicator visible; submit disabled during pending; restored after completion. |
+| **Preconditions** | BE reachable; cold cache (unique text) so flow is `202` + poll |
+| **Steps** | 1. Submit `SPEC_EXAMPLE` or unique transcript. 2. Observe UI until result or error. |
+| **Expected** | Loading indicator visible; submit disabled from first `POST` through final poll (`done` or `failed`); restored after completion. |
 
-### QA-S-018 — API error: message, Retry, text preserved (FR-12, AC-4)
+### QA-S-069 — Async flow: `POST` 202 then poll until UI settles (FR-6, FR-7)
 
 | | |
 |--|--|
-| **Preconditions** | Mock or force `502` with body `{ "error": { "code": "LLM_ERROR", "message": "Не удалось обработать текст. Попробуйте ещё раз." } }` |
-| **Steps** | 1. Enter unique text. 2. Process → error. 3. Note textarea. 4. Fix BE / click Retry. |
-| **Expected** | Human-readable Russian message; Retry visible; textarea unchanged through error; Retry re-posts same text. |
+| **Preconditions** | Cold cache; network tab open |
+| **Steps** | 1. Submit unique valid text. 2. Record `POST` status and body. 3. Record `GET /api/summarize/jobs/:jobId` polling (~1.5 s interval per ARCHITECTURE). 4. Observe UI. |
+| **Expected** | `POST` → `202` with `jobId`. Repeated `GET`s return `queued` / `running` then `done` (or `failed`). UI stays in loading until terminal job state; then Summary/Tasks render or job error UI (QA-S-018). |
+
+### QA-S-018 — Job failure: message, Retry, text preserved (FR-12, AC-4)
+
+| | |
+|--|--|
+| **Preconditions** | Mock worker or test harness so poll returns `200` `{ "status": "failed", "error": { "code": "LLM_ERROR", "message": "Не удалось обработать текст. Попробуйте ещё раз." } }` (after `POST` `202`) |
+| **Steps** | 1. Enter unique text. 2. Process → error after poll. 3. Note textarea. 4. Fix BE / click Retry. |
+| **Expected** | Human-readable Russian message from `error.message`; Retry visible; textarea unchanged; Retry triggers a **new** `POST` (QA-S-070), not a stale job poll. |
+
+### QA-S-070 — Retry starts new `POST` (FR-12, AC-4)
+
+| | |
+|--|--|
+| **Preconditions** | Previous submit ended in job `failed` or immediate `POST` error (e.g. 429, 500) |
+| **Steps** | 1. Click Retry. 2. Monitor network. |
+| **Expected** | New `POST /api/summarize` with current textarea text; optional new `202` + poll chain. Does not only re-`GET` the old `jobId` without a new enqueue. |
 
 ### QA-S-019 — Network failure: fallback message, Retry, text preserved (FR-12, AC-4)
 
@@ -282,8 +318,8 @@ Every functional requirement (FR), non-functional requirement (NFR), and SPEC ac
 
 | | |
 |--|--|
-| **Preconditions** | Real LLM or validated mock returning contract shape |
-| **Steps** | 1. Paste `SPEC_EXAMPLE`. 2. Process. |
+| **Preconditions** | Real LLM or validated mock; cold or warm cache |
+| **Steps** | 1. Paste `SPEC_EXAMPLE`. 2. Process. 3. If `POST` was `202`, wait for poll `done`. |
 | **Expected** | **Summary** mentions Friday release / v1. **Tasks:** two items — layout prep (Аня), form review (Борис). Each task `deadline` null/absent in UI (meeting Friday date not shown as task deadline). Assignees shown only where named. |
 
 ### QA-S-021 — Meeting without tasks (AC-2, FR-9)
@@ -394,23 +430,31 @@ Every functional requirement (FR), non-functional requirement (NFR), and SPEC ac
 
 ## 4. API contract scenarios
 
-Base: `POST {VITE_API_URL}/api/summarize`, `Content-Type: application/json`.
+Base: `POST {VITE_API_URL}/api/summarize`, `GET {VITE_API_URL}/api/summarize/jobs/:jobId`, `Content-Type: application/json`.
 
-### QA-S-030 — Valid request 200 (FR-6)
+### QA-S-030 — Valid `POST`: cache hit `200` or miss `202` (FR-6)
 
 | | |
 |--|--|
 | **Preconditions** | BE up; rate limit not exceeded |
-| **Steps** | `POST` body `{ "text": "<SPEC_EXAMPLE>" }`. |
-| **Expected** | `200`; body has non-empty `summary`, `tasks` array, `cached` boolean; each task has `title`, `assignee`, `deadline` keys. |
+| **Steps** | `POST` body `{ "text": "<unique cold-cache text>" }`. |
+| **Expected** | **Miss:** `202`; body `{ "jobId": "<uuid>", "status": "queued" }`; no `summary`/`tasks` on `POST`. **Hit** (pre-warmed): `200`; non-empty `summary`, `tasks` array, `cached: true`; each task has `title`, `assignee`, `deadline`. |
+
+### QA-S-061 — `POST` cache miss always `202` (FR-6, D-13)
+
+| | |
+|--|--|
+| **Preconditions** | Text never summarized before (fresh `cache_key`) |
+| **Steps** | `POST` unique valid text. |
+| **Expected** | `202 Accepted`; JSON `{ "jobId", "status": "queued" }`; `jobId` is a UUID string. |
 
 ### QA-S-031 — Cache hit on repeat (FR-13, AC-5)
 
 | | |
 |--|--|
-| **Preconditions** | Same `OPENROUTER_MODEL` and `PROMPT_VERSION` as first call |
-| **Steps** | 1. `POST` `SPEC_EXAMPLE` twice in sequence (identical body). |
-| **Expected** | First: `cached: false` (or true if already warmed). Second: `cached: true`; same `summary`/`tasks` as stored. |
+| **Preconditions** | Same `OPENROUTER_MODEL` and `PROMPT_VERSION` as first call; first run completed (`summaries` row exists) |
+| **Steps** | 1. `POST` `SPEC_EXAMPLE` (cold: `202` → poll until `done` if needed). 2. `POST` same body again. |
+| **Expected** | Second `POST`: `200`; `cached: true`; same `summary`/`tasks` as stored. No second LLM job required for identical normalized text when cache is warm. |
 
 ### QA-S-032 — Normalization: equivalent text → cache hit
 
@@ -418,7 +462,7 @@ Base: `POST {VITE_API_URL}/api/summarize`, `Content-Type: application/json`.
 |--|--|
 | **Preconditions** | Cache cold for normalized key |
 | **Steps** | 1. `POST` text A: extra spaces and `\r\n` lines. 2. `POST` text B: normalized equivalent per ARCHITECTURE. |
-| **Expected** | Second response `cached: true` if B equals normalize(A). |
+| **Expected** | After A completes (poll `done` if A was `202`), second `POST` returns `200` `cached: true` if B equals normalize(A). |
 
 ### QA-S-033 — Missing `text` → 400 VALIDATION_ERROR
 
@@ -441,19 +485,19 @@ Base: `POST {VITE_API_URL}/api/summarize`, `Content-Type: application/json`.
 | **Steps** | `POST` `{ "text": "   \n" }`. |
 | **Expected** | `400`; message like «Введите текст встречи.» |
 
-### QA-S-036 — 49 999 chars → 200
+### QA-S-036 — 49 999 chars accepted at `POST`
 
 | | |
 |--|--|
-| **Steps** | `POST` `{ "text": "<pad(49999)>" }`. |
-| **Expected** | `200` (may be slow with real LLM). |
+| **Steps** | `POST` `{ "text": "<pad(49999)>" }` (cold cache). Poll job if `202`. |
+| **Expected** | `POST` not `400`; on miss `202` then job `done`; on later repeat `200` `cached: true`. |
 
-### QA-S-037 — 50 000 chars → 200
+### QA-S-037 — 50 000 chars accepted at `POST` (boundary)
 
 | | |
 |--|--|
-| **Steps** | `POST` `{ "text": "<pad(50000)>" }`. |
-| **Expected** | `200`. |
+| **Steps** | `POST` `{ "text": "<pad(50000)>" }` (cold cache). Poll if `202`. |
+| **Expected** | Same as QA-S-036 at upper trim bound. |
 
 ### QA-S-038 — 50 001 chars → 400 VALIDATION_ERROR
 
@@ -481,7 +525,7 @@ Base: `POST {VITE_API_URL}/api/summarize`, `Content-Type: application/json`.
 | | |
 |--|--|
 | **Steps** | `POST` `{ "text": "<SPEC_EXAMPLE>", "extra": true }`. |
-| **Expected** | `200`; behavior same as without `extra`. |
+| **Expected** | Same status/body shape as without `extra` (`200` cache hit or `202` + job). |
 
 ### QA-S-042 — Rate limit → 429 RATE_LIMITED + Retry-After (NFR-2)
 
@@ -504,8 +548,8 @@ Base: `POST {VITE_API_URL}/api/summarize`, `Content-Type: application/json`.
 | | |
 |--|--|
 | **Preconditions** | Origin ∈ `ALLOWED_ORIGINS` |
-| **Steps** | 1. `OPTIONS` preflight with `Origin`, `Access-Control-Request-Method: POST`. 2. `POST` from browser on that origin. |
-| **Expected** | Preflight `204`/`200` with `Access-Control-Allow-Origin` echoing allowed origin; browser request succeeds. |
+| **Steps** | 1. `OPTIONS` preflight with `Origin`, `Access-Control-Request-Method: POST` or `GET`. 2. `POST` and `GET /api/summarize/jobs/:jobId` from browser on that origin. |
+| **Expected** | Preflight `204`/`200` with `Access-Control-Allow-Origin` echoing allowed origin; browser `POST` and job poll `GET` succeed. |
 
 ### QA-S-045 — CORS: disallowed origin blocked (NFR-3)
 
@@ -515,37 +559,108 @@ Base: `POST {VITE_API_URL}/api/summarize`, `Content-Type: application/json`.
 | **Steps** | Browser `fetch` from foreign origin or preflight with bad `Origin`. |
 | **Expected** | Browser blocks response (no permissive `*`); user sees network/CORS failure (FE fallback per QA-S-019). |
 
-### QA-S-046 — LLM failure → 502 LLM_ERROR
+### QA-S-062 — `GET` job pending: `queued` / `running` (FR-6)
+
+| | |
+|--|--|
+| **Preconditions** | `jobId` from QA-S-061; worker not finished (or stubbed slow LLM) |
+| **Steps** | `GET /api/summarize/jobs/{jobId}`. |
+| **Expected** | `200`; body `{ "status": "queued" }` or `{ "status": "running" }` only; no `summary`, `tasks`, or `error`. |
+
+### QA-S-063 — `GET` job `done` (FR-6)
+
+| | |
+|--|--|
+| **Preconditions** | Job completed successfully |
+| **Steps** | `GET /api/summarize/jobs/{jobId}` after worker finishes. |
+| **Expected** | `200`; `status` `done`; non-empty `summary`; `tasks` array; `cached` `false`; task shape per contract. |
+
+### QA-S-064 — `GET` job `failed` with error object (FR-6, NFR-5)
+
+| | |
+|--|--|
+| **Preconditions** | Worker maps failure to contract `error.code` / `message` |
+| **Steps** | `GET /api/summarize/jobs/{jobId}` for a failed job. |
+| **Expected** | `200` (not `502`/`503`/`504` on GET); `status` `failed`; `error` `{ code, message }`; Russian user-safe `message`; no stack/provider/SQL in JSON. |
+
+### QA-S-046 — Worker LLM failure → job `failed` `LLM_ERROR`
 
 | | |
 |--|--|
 | **Preconditions** | Mock LLM invalid twice or test harness |
-| **Steps** | `POST` valid text. |
-| **Expected** | `502`; `code` `LLM_ERROR`; safe Russian `message`; no stack trace in body. |
+| **Steps** | 1. `POST` valid text → `202`. 2. Poll `GET` until terminal state. |
+| **Expected** | `POST` succeeds with `202` (not `502`). `GET` → `200` with `status` `failed`, `error.code` `LLM_ERROR`, contract `message`. |
 
-### QA-S-047 — Provider unavailable → 503 LLM_UNAVAILABLE
+### QA-S-047 — Provider unavailable → job `failed` `LLM_UNAVAILABLE`
 
 | | |
 |--|--|
 | **Preconditions** | Mock provider 429/503 |
-| **Steps** | `POST` valid text. |
-| **Expected** | `503`; `LLM_UNAVAILABLE`; user-safe message. |
+| **Steps** | 1. `POST` valid text → `202`. 2. Poll `GET`. |
+| **Expected** | `POST` not `503`. `GET` → `failed` with `error.code` `LLM_UNAVAILABLE`. |
 
-### QA-S-048 — LLM timeout → 504 LLM_TIMEOUT
-
-| | |
-|--|--|
-| **Preconditions** | `LLM_TIMEOUT_MS` exceeded in test |
-| **Steps** | `POST` valid text. |
-| **Expected** | `504`; `LLM_TIMEOUT`. |
-
-### QA-S-049 — Unexpected server error → 500 INTERNAL_ERROR (NFR-5)
+### QA-S-048 — LLM / worker timeout → job `failed` `LLM_TIMEOUT`
 
 | | |
 |--|--|
-| **Preconditions** | Induce unhandled error in test env only |
+| **Preconditions** | `LLM_TIMEOUT_MS` exceeded in worker **or** stale-job path (QA-S-066) |
+| **Steps** | 1. `POST` valid text → `202`. 2. Poll `GET` after deadline. |
+| **Expected** | `POST` not `504`. `GET` → `200` `failed`, `error.code` `LLM_TIMEOUT`, message «Обработка заняла слишком много времени…». |
+
+### QA-S-065 — Unknown `jobId` → 404 `JOB_NOT_FOUND`
+
+| | |
+|--|--|
+| **Steps** | `GET /api/summarize/jobs/00000000-0000-4000-8000-000000000000` (or other non-existent UUID). |
+| **Expected** | `404`; `{ "error": { "code": "JOB_NOT_FOUND", "message": "<Russian, e.g. Задача не найдена.>" } }`. |
+
+### QA-S-066 — Stale `queued` / `running` job → `failed` `LLM_TIMEOUT` (D-13)
+
+| | |
+|--|--|
+| **Preconditions** | Job row older than worker deadline still `queued` or `running` (crashed worker, test clock, or harness) |
+| **Steps** | `GET /api/summarize/jobs/{jobId}`. |
+| **Expected** | `200`; `status` `failed`; `error.code` `LLM_TIMEOUT`; job updated in DB to failed (operational check optional). |
+
+### QA-S-068 — In-flight reuse: same transcript → same `jobId` (D-13)
+
+| | |
+|--|--|
+| **Preconditions** | First `POST` returned `202`; job still `queued` or `running`; cache not yet written |
+| **Steps** | 1. `POST` text A. 2. Immediately `POST` identical normalized body again. |
+| **Expected** | Both `202`; same `jobId`; no duplicate concurrent workers for same `cache_key` (verify via logs/DB optional). |
+
+### QA-S-067 — Polling not rate-limited (NFR-2)
+
+| | |
+|--|--|
+| **Preconditions** | Same client IP already receives `429` on `POST`; valid `jobId` exists |
+| **Steps** | 1. Confirm `POST` → `429`. 2. Issue many `GET /api/summarize/jobs/{jobId}` within the same window. |
+| **Expected** | `GET` responses never `429 RATE_LIMITED`; job status still readable while blocked from new enqueues. |
+
+### QA-S-049 — Unexpected `POST` error → 500 `INTERNAL_ERROR` (NFR-5)
+
+| | |
+|--|--|
+| **Preconditions** | Induce unhandled error or job enqueue failure in test env only |
 | **Steps** | `POST` valid text. |
 | **Expected** | `500`; `INTERNAL_ERROR`; generic Russian message; **no** SQL, stack, or provider payload in JSON. |
+
+### QA-S-071 — Job enqueue failure on `POST` → 500 (API contract)
+
+| | |
+|--|--|
+| **Preconditions** | Test harness: `summarize_jobs` insert fails (e.g. DB down for writes) |
+| **Steps** | `POST` cache-miss text. |
+| **Expected** | `500` `INTERNAL_ERROR`; no `202` without persisted job. |
+
+### QA-S-072 — Unexpected `GET` error → 500 `INTERNAL_ERROR`
+
+| | |
+|--|--|
+| **Preconditions** | Induce server fault on job read in test env only |
+| **Steps** | `GET /api/summarize/jobs/{jobId}`. |
+| **Expected** | `500`; `INTERNAL_ERROR`; safe JSON error shape. |
 
 ### QA-S-050 — Health check
 
@@ -558,8 +673,8 @@ Base: `POST {VITE_API_URL}/api/summarize`, `Content-Type: application/json`.
 
 | | |
 |--|--|
-| **Steps** | Collect bodies from QA-S-033–049, QA-S-042. |
-| **Expected** | Only `{ error: { code, message } }`; `message` human-readable; logs may have detail (not verified in client). |
+| **Steps** | Collect bodies from QA-S-033–049, QA-S-042, QA-S-065, QA-S-064, QA-S-072; failed-job poll payloads. |
+| **Expected** | HTTP error responses: only `{ error: { code, message } }`. Failed jobs: `200` with `status` `failed` and nested `error`; `message` human-readable; logs may have detail (not verified in client). |
 
 ---
 
@@ -577,17 +692,17 @@ Base: `POST {VITE_API_URL}/api/summarize`, `Content-Type: application/json`.
 
 | | |
 |--|--|
-| **Preconditions** | DB read access (Neon); `summaries` table |
-| **Steps** | 1. `POST` unique long transcript. 2. Query `summaries` for `cache_key` / `result` jsonb. |
-| **Expected** | No column contains full raw transcript; only hash key and generated `summary`/`tasks`. |
+| **Preconditions** | DB read access (Neon); `summaries` and `summarize_jobs` tables |
+| **Steps** | 1. `POST` unique long transcript (`202` + poll). 2. Query `summaries` and `summarize_jobs` for the job/cache row. |
+| **Expected** | No column stores full raw transcript (D-13: transcript only in worker memory). `summaries` has `cache_key` + `result`; `summarize_jobs` has status/result/error only — no transcript text column. |
 
 ### QA-S-058 — Production URLs reachable (NFR-7)
 
 | | |
 |--|--|
 | **Preconditions** | DEP-1 complete |
-| **Steps** | Open deployed frontend URL; run QA-S-020 against production API. |
-| **Expected** | Public HTTPS; end-to-end success. |
+| **Steps** | Open deployed frontend URL; run QA-S-020 / QA-S-069 against production API. |
+| **Expected** | Public HTTPS; end-to-end success (including poll if cache cold). |
 
 ### QA-S-059 — Retry after rate limit (AC-4, integration)
 
@@ -599,13 +714,14 @@ Base: `POST {VITE_API_URL}/api/summarize`, `Content-Type: application/json`.
 
 ---
 
-## 6. Execution notes (QA-2 / QA-3 / QA-4)
+## 6. Execution notes (QA-2 / QA-3 / QA-4 / QA-5)
 
 | Phase | Scenarios |
 |-------|-----------|
-| QA-2 API verification | §4 all; automatable via backend e2e where marked in TASKS BE-6 |
-| QA-3 Frontend verification | §3 all; plus component tests listed in TASKS FE-2–FE-4 |
-| QA-4 Production regression | QA-S-044, QA-S-045, QA-S-042, QA-S-058, plus §3 smoke subset |
+| QA-2 API verification | §4 all; async chain: QA-S-061 → QA-S-062 → QA-S-063; automatable via backend e2e (BE-6 / BE-7) |
+| QA-3 Frontend verification | §3 all; async UI: QA-S-069, QA-S-017, QA-S-070; component tests (FE-5) |
+| QA-4 Production regression | QA-S-044, QA-S-045, QA-S-042, QA-S-058, QA-S-067, plus §3 smoke subset |
+| QA-5 part 1 (this update) | Scenarios revised for D-13; **do not execute** against prod until BE-7/FE-5 land |
 
 **Pass criteria for a scenario:** all expected results met; deviations filed as defects with reproduction steps and evidence.
 
@@ -615,4 +731,18 @@ Base: `POST {VITE_API_URL}/api/summarize`, `Content-Type: application/json`.
 
 - Bump or add scenarios when `SPEC.md` or `API_CONTRACT.md` change (Orchestrator approval).
 - Link new defects to scenario IDs in reports.
-- After QA-1: this file satisfies “each FR and each acceptance criterion maps to at least one scenario” via §2 tables.
+- After QA-1 / QA-5 part 1: §2 tables map each FR, NFR, and AC; async job flow covered by QA-S-061–072, QA-S-069–070.
+
+---
+
+## 8. Known gaps (QA-5 part 1 — pre-implementation)
+
+| Gap | Notes |
+|-----|--------|
+| Automated e2e | Legacy tests may still expect synchronous `POST` `200` / LLM `5xx`; update when BE-7/FE-5 merge, then run `npm test`. |
+| Poll interval / backoff | ARCHITECTURE specifies ~1.5 s; no NFR on max poll duration — UI timeout UX is implementation-defined (file defect if hangs forever). |
+| Invalid `jobId` format | Contract documents unknown UUID → `404`; non-UUID path param behavior not specified — treat as `404` or `500` after BE-7 clarifies. |
+| Concurrent POST + in-flight reuse | QA-S-068 depends on timing; flaky without harness — prefer mocked job store in API tests. |
+| Stale job deadline | QA-S-066 ties to worker deadline (`LLM_TIMEOUT_MS` / `maxDuration`); exact skew vs wall clock needs BE test hooks. |
+| CORS on `GET` jobs | Same allowlist as `POST`; dedicated preflight scenario optional (reuse QA-S-044 with `GET`). |
+| UI copy for `JOB_NOT_FOUND` | If client polls obsolete `jobId` after deploy/refresh, message mapping not in SPEC — verify during FE-5 QA. |

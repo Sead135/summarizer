@@ -17,16 +17,20 @@ import {
   RateLimitService,
   type RateLimitDecision,
 } from '../../src/rate-limit/rate-limit.service';
+import { SummarizeRepository } from '../../src/summarize/summarize.repository';
+import { MemorySummarizeRepository } from './memory-summarize.repository';
 
 export type E2eAppOptions = {
   rateLimitDecision?: RateLimitDecision;
   llmSummarize?: jest.Mock;
+  memoryRepository?: MemorySummarizeRepository;
 };
 
 export type E2eApp = {
   expressApp: Express;
   nestApp: INestApplication;
   llmSummarize: jest.Mock;
+  memoryRepository: MemorySummarizeRepository;
 };
 
 export function createEmptyCacheDbMock(): Record<string, jest.Mock> {
@@ -80,6 +84,9 @@ export async function createE2eApp(
       .mockResolvedValue(options.rateLimitDecision ?? { allowed: true }),
   };
 
+  const memoryRepository =
+    options.memoryRepository ?? new MemorySummarizeRepository();
+
   const expressApp = express();
   attachBodyParsers(expressApp);
 
@@ -88,6 +95,8 @@ export async function createE2eApp(
   })
     .overrideProvider(DRIZZLE)
     .useValue(createEmptyCacheDbMock())
+    .overrideProvider(SummarizeRepository)
+    .useValue(memoryRepository)
     .overrideProvider(LlmService)
     .useValue(llmServiceMock)
     .overrideProvider(RateLimitService)
@@ -101,7 +110,32 @@ export async function createE2eApp(
 
   await initNestOnExpress(nestApp, expressApp);
 
-  return { expressApp, nestApp, llmSummarize };
+  return { expressApp, nestApp, llmSummarize, memoryRepository };
 }
 
 export { JSON_BODY_LIMIT, defaultLlmResult };
+
+async function pollUntilDone(
+  expressApp: Express,
+  jobId: string,
+  maxAttempts = 50,
+  delayMs = 20,
+): Promise<{ status: number; body: { status?: string } }> {
+  const request = (await import('supertest')).default;
+  for (let i = 0; i < maxAttempts; i++) {
+    const response = await request(expressApp).get(
+      `/api/summarize/jobs/${jobId}`,
+    );
+    const body = response.body as { status?: string };
+    if (body.status === 'done' || body.status === 'failed') {
+      return {
+        status: response.status,
+        body,
+      };
+    }
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+  }
+  throw new Error(`Job ${jobId} did not finish in time`);
+}
+
+export { pollUntilDone };

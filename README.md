@@ -40,7 +40,7 @@
 ```bash
 # 1) Переменные бэкенда (Production + Preview) в dashboard Vercel или через CLI:
 #    DATABASE_URL, OPENROUTER_API_KEY, OPENROUTER_MODEL=nvidia/nemotron-3-ultra-550b-a55b:free,
-#    LLM_TIMEOUT_MS=45000, RATE_LIMIT_MAX=10, RATE_LIMIT_WINDOW_SEC=60,
+#    LLM_TIMEOUT_MS=90000, RATE_LIMIT_MAX=10, RATE_LIMIT_WINDOW_SEC=60,
 #    ALLOWED_ORIGINS=https://summarize-web-mu.vercel.app
 
 cd backend
@@ -62,7 +62,7 @@ vercel --prod --yes
 |------|------------|
 | Фронтенд | Vite, React 19, TypeScript, TanStack Query, Tailwind CSS v4, PWA |
 | Бэкенд | NestJS (Vercel Function), Zod, Drizzle ORM |
-| База | Neon Postgres (кэш и rate limit) |
+| База | Neon Postgres (кэш, rate limit и очередь задач) |
 | LLM | OpenRouter → Nemotron free (`nvidia/nemotron-3-ultra-550b-a55b:free` по умолчанию) |
 
 ## Структура репозитория
@@ -118,7 +118,7 @@ npm run dev
 | `DATABASE_URL` | да | — | Строка подключения Neon |
 | `OPENROUTER_API_KEY` | да | — | Ключ OpenRouter |
 | `OPENROUTER_MODEL` | нет | `nvidia/nemotron-3-ultra-550b-a55b:free` | Slug модели OpenRouter |
-| `LLM_TIMEOUT_MS` | нет | `45000` | Общий дедлайн вызова LLM |
+| `LLM_TIMEOUT_MS` | нет | `90000` | Общий дедлайн вызова LLM |
 | `ALLOWED_ORIGINS` | да | — | Origin фронтенда через запятую |
 | `RATE_LIMIT_MAX` | нет | `10` | Запросов за окно с одного IP |
 | `RATE_LIMIT_WINDOW_SEC` | нет | `60` | Длина окна rate limit |
@@ -159,7 +159,8 @@ cd frontend && npm test && npm run lint && npm run format:check && npm run build
 
 ## API
 
-- `POST /api/summarize` — `{ "text": "…" }` → `{ summary, tasks[], cached }`
+- `POST /api/summarize` — cache hit: `200 { summary, tasks[], cached }`; иначе `202 { jobId, status: "queued" }`
+- `GET /api/summarize/jobs/:jobId` — статус задачи; при `done` — результат, при `failed` — ошибка
 - `GET /api/health` — `{ "status": "ok" }`
 - Ошибки: `{ "error": { "code", "message" } }`, сообщения для пользователя на русском
 
