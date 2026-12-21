@@ -1,5 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { summarize, type SummarizeResponse } from '../../api/summarize'
 import { BackIcon } from './ComposerIcons'
@@ -33,13 +33,23 @@ export function SummarizePage() {
   const [suppressedToastMessage, setSuppressedToastMessage] = useState<
     string | null
   >(null)
+  const abortRef = useRef<AbortController | null>(null)
   const { mutate, data, error, isPending, isError, reset } = useMutation<
     SummarizeResponse,
     Error,
     string
   >({
-    mutationFn: summarize,
+    mutationFn: (input) => {
+      abortRef.current?.abort()
+      const controller = new AbortController()
+      abortRef.current = controller
+      return summarize(input, controller.signal)
+    },
   })
+
+  useEffect(() => {
+    return () => abortRef.current?.abort()
+  }, [])
 
   const showResult = Boolean(data) && !isPending && !isError
   const composerVisible = !isPending && !showResult
@@ -77,6 +87,7 @@ export function SummarizePage() {
   }
 
   const handleBack = () => {
+    abortRef.current?.abort()
     reset()
     setText('')
     setFileError(null)

@@ -261,6 +261,44 @@ describe('summarize API client', () => {
     })
   })
 
+  it('stops polling when the request is aborted', async () => {
+    const controller = new AbortController()
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        mockResponse(
+          { jobId: JOB_ID, status: 'queued' },
+          { ok: true, status: 202 },
+        ),
+      )
+      .mockImplementation(async (url: string, init?: RequestInit) => {
+        if (init?.signal?.aborted) {
+          throw new DOMException('Aborted', 'AbortError')
+        }
+        if (url.includes('/jobs/')) {
+          return mockResponse({ status: 'running' }, { ok: true, status: 200 })
+        }
+        throw new Error('unexpected fetch')
+      })
+
+    vi.stubGlobal('fetch', fetchMock)
+
+    const promise = summarize('текст', controller.signal)
+    const rejection = expect(promise).rejects.toMatchObject({
+      name: 'AbortError',
+    })
+
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+
+    controller.abort()
+    await rejection
+
+    const callsAfterAbort = fetchMock.mock.calls.length
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(fetchMock).toHaveBeenCalledTimes(callsAfterAbort)
+  })
+
   it('throws LLM_TIMEOUT when polling exceeds client deadline', async () => {
     const fetchMock = vi
       .fn()

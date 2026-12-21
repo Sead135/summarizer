@@ -177,6 +177,55 @@ describe('App summarize flow', () => {
     ).not.toBeInTheDocument()
   })
 
+  it('stops job polling when back is pressed during loading', async () => {
+    const user = userEvent.setup()
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.signal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError')
+      }
+      if (String(url).includes('/jobs/')) {
+        return mockJsonResponse(
+          { status: 'running' },
+          { ok: true, status: 200 },
+        )
+      }
+      return mockJsonResponse(
+        { jobId: '2c1a0b7e-4d3f-4a91-9c2e-7b6f1d8a0e55', status: 'queued' },
+        { ok: true, status: 202 },
+      )
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    renderWithProviders(<App />)
+
+    const textarea = screen.getByLabelText('Текст встречи')
+    await user.type(textarea, 'Текст встречи')
+    await user.click(screen.getByRole('button', { name: 'Обработать' }))
+
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(([url]) => String(url).includes('/jobs/')),
+      ).toBe(true)
+    })
+
+    await user.click(screen.getByRole('button', { name: 'Назад' }))
+
+    await waitFor(() => {
+      expect(textarea).toBeVisible()
+    })
+
+    const callsAfterBack = fetchMock.mock.calls.length
+    await new Promise((resolve) => setTimeout(resolve, 3500))
+
+    expect(fetchMock).toHaveBeenCalledTimes(callsAfterBack)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(
+      fetchMock.mock.calls
+        .filter(([url]) => String(url).includes('/jobs/'))
+        .every(([, init]) => init?.signal instanceof AbortSignal),
+    ).toBe(true)
+  })
+
   it('renders summary and tasks; copy button writes plain text', async () => {
     const user = userEvent.setup()
     vi.stubGlobal(

@@ -164,23 +164,43 @@ async function readResponseJson(response: Response): Promise<unknown> {
   }
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms)
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason)
+      return
+    }
+
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+
+    function onAbort() {
+      clearTimeout(timer)
+      reject(signal?.reason)
+    }
+
+    signal?.addEventListener('abort', onAbort, { once: true })
   })
 }
 
 async function fetchJson(
   url: string,
   init?: RequestInit,
+  signal?: AbortSignal,
 ): Promise<{
   response: Response
   data: unknown
 }> {
+  const requestInit = signal ? { ...init, signal } : init
   let response: Response
   try {
-    response = init ? await fetch(url, init) : await fetch(url)
-  } catch {
+    response = requestInit ? await fetch(url, requestInit) : await fetch(url)
+  } catch (error) {
+    if (signal?.aborted) {
+      throw error
+    }
     throw new ApiError(CLIENT_ERROR_CODE, FALLBACK_ERROR_MESSAGE)
   }
 
@@ -197,11 +217,13 @@ async function pollJobUntilDone(
   baseUrl: string,
   jobId: string,
   startedAt: number,
+  signal?: AbortSignal,
 ): Promise<SummarizeResponse> {
   const jobUrl = `${baseUrl}/api/summarize/jobs/${jobId}`
 
   while (Date.now() - startedAt < POLL_DEADLINE_MS) {
-    const { response, data } = await fetchJson(jobUrl)
+    signal?.throwIfAborted()
+    const { response, data } = await fetchJson(jobUrl, undefined, signal)
 
     if (!response.ok) {
       const contractError = parseContractError(data)
@@ -225,27 +247,35 @@ async function pollJobUntilDone(
       return { summary, tasks, cached }
     }
 
-    await sleep(POLL_INTERVAL_MS)
+    await sleep(POLL_INTERVAL_MS, signal)
   }
 
   throw new ApiError('LLM_TIMEOUT', CLIENT_POLL_TIMEOUT_MESSAGE)
 }
 
-export async function summarize(text: string): Promise<SummarizeResponse> {
+export async function summarize(
+  text: string,
+  signal?: AbortSignal,
+): Promise<SummarizeResponse> {
   const baseUrl = getApiBaseUrl()
   const startedAt = Date.now()
-  const { response, data } = await fetchJson(`${baseUrl}/api/summarize`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text }),
-  })
+  const { response, data } = await fetchJson(
+    `${baseUrl}/api/summarize`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+    },
+    signal,
+  )
 
   if (response.status === 202) {
     const accepted = parseSummarizeAccepted(data)
     if (!accepted) {
       throw new ApiError(CLIENT_ERROR_CODE, FALLBACK_ERROR_MESSAGE)
     }
-    return pollJobUntilDone(baseUrl, accepted.jobId, startedAt)
+    signal?.throwIfAborted()
+    return pollJobUntilDone(baseUrl, accepted.jobId, startedAt, signal)
   }
 
   if (!response.ok) {
